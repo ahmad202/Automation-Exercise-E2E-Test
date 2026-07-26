@@ -1,0 +1,10 @@
+# Normalise line endings in the repository to LF. The suite is authored on
+# Windows but CI checks it out on Linux, so committing CRLF would leave the two
+# environments working from byte-different files.
+* text=auto eol=lf
+
+# Playwright artefacts that must never be line-ending mangled.
+*.png binary
+*.jpg binary
+*.webm binary
+*.zip binary

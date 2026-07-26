@@ -1,0 +1,2 @@
+Attachment used by the contact form end-to-end test.
+Its contents are irrelevant; only that a file is accepted and submitted.

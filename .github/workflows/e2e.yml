@@ -1,0 +1,112 @@
+name: E2E
+
+# Manual trigger only. There is no push/schedule trigger on purpose: the suite
+# drives a live third-party site, so every run is a deliberate act.
+on:
+  workflow_dispatch:
+    inputs:
+      project:
+        description: Browser project to run
+        type: choice
+        default: chromium
+        options:
+          - chromium
+          - firefox
+          - webkit
+          - mobile-chrome
+          - mobile-safari
+          - all
+      tag:
+        description: Which tests to run
+        type: choice
+        default: all
+        options:
+          - all
+          - '@smoke'
+          - '@critical'
+      base_url:
+        description: Base URL of the environment under test
+        type: string
+        default: https://automationexercise.com
+
+# One run at a time, so two people cannot drive the same environment at once.
+# Queued rather than cancelled: a half-finished run can leave test accounts
+# behind, since teardown would not get to delete them.
+concurrency:
+  group: e2e
+  cancel-in-progress: false
+
+jobs:
+  test:
+    name: ${{ inputs.project }} · ${{ inputs.tag }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    env:
+      BASE_URL: ${{ inputs.base_url }}
+
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      # Installing only the engine under test saves several minutes; the mobile
+      # projects reuse the desktop engines rather than shipping their own.
+      - name: Resolve browser engines
+        id: engines
+        env:
+          PROJECT: ${{ inputs.project }}
+        run: |
+          case "$PROJECT" in
+            chromium|mobile-chrome) engines="chromium" ;;
+            firefox)                engines="firefox" ;;
+            webkit|mobile-safari)   engines="webkit" ;;
+            all)                    engines="" ;;
+          esac
+          echo "list=$engines" >> "$GITHUB_OUTPUT"
+
+      - name: Install browsers
+        run: npx playwright install --with-deps ${{ steps.engines.outputs.list }}
+
+      # Inputs are passed through env rather than interpolated into the script,
+      # so a crafted base_url cannot break out into the shell.
+      - name: Run tests
+        env:
+          PROJECT: ${{ inputs.project }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          args=()
+          if [ "$PROJECT" != "all" ]; then args+=(--project="$PROJECT"); fi
+          if [ "$TAG" != "all" ]; then args+=(--grep="$TAG"); fi
+          echo "Running against $BASE_URL"
+          npx playwright test "${args[@]}"
+
+      - name: Summarise results
+        if: always()
+        run: node scripts/ci-summary.mjs
+
+      - name: Upload HTML report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report-${{ inputs.project }}-${{ github.run_attempt }}
+          path: playwright-report/
+          retention-days: 14
+
+      # Traces, screenshots and video are only produced for failures, so this
+      # artifact exists exactly when it is worth opening.
+      - name: Upload failure traces
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: traces-${{ inputs.project }}-${{ github.run_attempt }}
+          path: test-results/
+          retention-days: 14
